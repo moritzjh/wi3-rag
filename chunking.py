@@ -35,14 +35,10 @@ def chunk_text(text, chunk_size=100, overlap=40):
 
 def process_documents():
     documents = cursor.execute("""
-        SELECT id, text, name, web_url, mime_type, modified_at from documents
+        SELECT id, text, name, web_url, mime_type, modified_at FROM documents WHERE id NOT IN (SELECT DISTINCT document_id FROM chunks)
     """).fetchall()
 
     for document_id, text, name, web_url, mime_type, modified_at in documents:
-        cursor.execute("""
-            DELETE FROM chunks
-            WHERE document_id = ?
-        """, (document_id,))
             
         chunks = chunk_text(text)
         for i in range(len(chunks)):
@@ -67,6 +63,8 @@ def process_documents():
                 modified_at
             ))
         connection.commit()
-process_documents()
 
-connection.close()
+if __name__ == "__main__":
+    process_documents()
+
+    connection.close()
