@@ -1,5 +1,5 @@
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PointStruct
+from qdrant_client.models import Distance, VectorParams, PointStruct, Filter, FieldCondition, MatchValue, FilterSelector, PayloadSchemaType
 import sqlite3
 import requests
 
@@ -13,6 +13,12 @@ if not client.collection_exists("wi3_docs"):
         collection_name="wi3_docs",
         vectors_config=VectorParams(size=1024, distance=Distance.COSINE)
     )
+
+client.create_payload_index(
+    collection_name="wi3_docs",
+    field_name="document_id",
+    field_schema=PayloadSchemaType.KEYWORD
+)
 
 
 def get_embedding(text, model="bge-m3"):
@@ -74,6 +80,8 @@ def embedd_chunks():
         })
         batch.append(point)
 
+
+
         if len(batch) >= BATCH_SIZE:
             client.upsert(collection_name="wi3_docs", points=batch)
             batch = []
@@ -83,6 +91,31 @@ def embedd_chunks():
         client.upsert(collection_name="wi3_docs", points=batch)
         print(f"{total}/{total} Chunks eingespeist (100%)")
 
+def delete_chunks(toDeleteId):
+    if not toDeleteId:
+        return 0
+
+    condition = Filter(
+        must=[FieldCondition(
+            key="document_id",
+            match=MatchValue(value=toDeleteId)
+        )]
+    )
+    
+    count = client.count(
+        collection_name="wi3_docs",
+        count_filter=condition,
+        exact=True
+    ).count
+
+    if count:
+        client.delete(
+            collection_name="wi3_docs",
+            points_selector=FilterSelector(filter=condition),
+            wait=True
+        )
+    return count
+    
 
 def search(query, limit=5):
     query_vector = get_embedding(query)
@@ -102,5 +135,6 @@ def search(query, limit=5):
         print("-----")
 
 
-embedd_chunks()
-connection.close()
+if __name__ == "__main__":
+    embedd_chunks()
+    connection.close()

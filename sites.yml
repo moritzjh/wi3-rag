@@ -1,0 +1,13 @@
+sites:
+  - name: "Controlling & IT"
+    pfad: "/sites/RessortQM"
+  - name: "Eventmanagement"
+    pfad: "/sites/RessortEventmanagement"
+  - name: "HR"
+    pfad: "sites/RessortHR"
+  - name: "Sales"
+    pfad: "sites/RessortSales"
+  - name: "Marketing"
+    pfad: "sites/RessortMarketing"
+  - name: "Allgemein"
+    pfad: "/sites/wi3consultinge.V.StudentischeUnternehmensberatungWiesbaden"
