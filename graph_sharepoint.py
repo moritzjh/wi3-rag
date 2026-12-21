@@ -46,6 +46,7 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 CONFIG = yaml.safe_load(open("sites.yml", encoding="utf-8"))
 HOST = "wi3.sharepoint.com"
 
+STATS = {"new": 0, "skip": 0, "delete": 0, "error": 0}
 
 
 cursor.execute("""
@@ -94,6 +95,8 @@ def safe_get(url, headers, timeout=30, retries=3):
             if attempt < retries - 1:
                 time.sleep(5)
             else:
+                if e.response is not None:
+                    print(f" HTTP: {e.response.status_code}: {e.response.text[:400]}")
                 raise
 '''
 def get_all_Sites():
@@ -139,6 +142,7 @@ def process_all_sites():
                 url = data.get("@odata.nextLink")
         except Exception as e:
             ok = False
+            STATS["error"] += 1
             print(f"Error: {e}")
     
     if not ok:
@@ -149,6 +153,7 @@ def process_all_sites():
     for id in in_db:
         if id not in seen_items:
             delete_driveItem(id)
+            STATS["delete"] += 1
         
 
 
@@ -196,6 +201,7 @@ def process_file(siteId, driveItem):
 
     existing = cursor.execute("""SELECT modified_at FROM documents WHERE id=?""", (driveItem["id"],)).fetchone()
     if existing and existing[0] == driveItem["lastModifiedDateTime"]:
+        STATS["skip"] += 1
         return
     elif existing:
         delete_driveItem(driveItemId)
@@ -313,6 +319,7 @@ def process_file(siteId, driveItem):
         text
     ))
     connection.commit()
+    STATS["new"] += 1
     return
 
 
