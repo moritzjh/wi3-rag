@@ -38,7 +38,7 @@ CLIENT_SECRET = os.getenv("CLIENT_SECRET")
 AUTHORITY = f"https://login.microsoftonline.com/{TENANT_ID}"
 SCOPES = ["https://graph.microsoft.com/.default"]
 
-connection = sqlite3.connect("sharpoint.db")
+connection = sqlite3.connect(os.getenv("DB_PATH", "sharpoint.db"))
 
 cursor = connection.cursor()
 
@@ -134,7 +134,7 @@ def process_all_sites():
             while url:
                 response = safe_get(url, get_headers())
                 data = response.json()
-                print(f"{len(data.get('value', []))} freigegebene Dateien")
+                print(f"{len(data.get('value', []))} Einträge geprüft")
 
                 for i in data.get("value", []):
                     if not i.get("fields", {}).get("RAG_Index"):
@@ -241,9 +241,14 @@ def process_file(siteId, driveItem):
             case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
                 document = Document(BytesIO(response.content))
                 paragraphs = []
-                for paragraph in document.paragraphs:
-                    if paragraph.text.strip():
-                        paragraphs.append(paragraph.text)
+                for block in document.iter_inner_content():
+                    if hasattr(block, "rows"):
+                        for row in block.rows:
+                            cells = dict.fromkeys(c.text.strip() for c in row.cells if c.text.strip())
+                            if cells:
+                                paragraphs.append(" | ".join(cells))
+                    elif block.text.strip():
+                        paragraphs.append(block.text)
                 text = "\n".join(paragraphs)
 
             case "application/pdf":
@@ -288,6 +293,9 @@ def process_file(siteId, driveItem):
 
                             if shape_text:
                                 text_parts.append(shape_text)
+                        elif shape.has_table:
+                            for row in shape.table.rows:
+                                text_parts.append(" | ".join(c.text.strip() for c in row.cells))
                     text_parts.append("")
                 text = "\n".join(text_parts)
             case _:
@@ -347,3 +355,4 @@ chunking.process_documents()
 embed_and_search.embedd_chunks()
 
 connection.close()
+print(STATS)

@@ -1,0 +1,8 @@
+.git
+.env
+data
+venv
+tools
+evals
+*.db
+queries.jsonl

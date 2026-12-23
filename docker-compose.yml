@@ -1,0 +1,57 @@
+name: wi3-rag
+
+services:
+  qdrant:
+    image: qdrant/qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"   # only reachable from the server itself (SSH tunnel)
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  ollama:
+    image: ollama/ollama
+    restart: unless-stopped
+    cpus: 4                     # leaves CPU for Twenty and n8n
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"   # keep the model loaded, otherwise the first search is slow
+    volumes:
+      - ollama_data:/root/.ollama
+
+  mcp:
+    build: .
+    image: wi3-rag
+    restart: unless-stopped
+    depends_on: [qdrant, ollama]
+    ports:
+      - "127.0.0.1:8001:8000"   # Caddy forwards mcp.wi3-consulting.de to this port
+    environment:                # deliberately without CLIENT_SECRET
+      TENANT_ID: ${TENANT_ID:?}
+      LOGIN_CLIENT_ID: ${LOGIN_CLIENT_ID:?}
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_URL: http://ollama:11434
+      QUERY_LOG: /logs/queries.jsonl
+    volumes:
+      - query_logs:/logs
+
+  # Runs only on demand: docker compose run --rm sync
+  sync:
+    build: .
+    image: wi3-rag
+    profiles: [sync]
+    depends_on: [qdrant, ollama]
+    command: ["python", "graph_sharepoint.py"]
+    environment:
+      TENANT_ID: ${TENANT_ID:?}
+      CLIENT_ID: ${CLIENT_ID:?}
+      CLIENT_SECRET: ${CLIENT_SECRET:?}
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_URL: http://ollama:11434
+      DB_PATH: /data/sharpoint.db
+    volumes:
+      - ./data:/data
+
+volumes:
+  qdrant_data:
+  ollama_data:
+  query_logs:

@@ -1,12 +1,13 @@
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct, Filter, FieldCondition, MatchValue, FilterSelector, PayloadSchemaType
+import os
 import sqlite3
 import requests
 
-connection = sqlite3.connect("sharpoint.db")
+connection = sqlite3.connect(os.getenv("DB_PATH", "sharpoint.db"))
 cursor = connection.cursor()
 
-client = QdrantClient(url="http://localhost:6333")
+client = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"))
 
 if not client.collection_exists("wi3_docs"):
     client.create_collection(
@@ -23,9 +24,9 @@ client.create_payload_index(
 
 def get_embedding(text, model="bge-m3"):
     response = requests.post(
-        "http://localhost:11434/api/embeddings",
+        os.getenv("OLLAMA_URL", "http://localhost:11434") + "/api/embeddings",
         json={"model": model, "prompt": text},
-        timeout=60
+        timeout=300
     )
     response.raise_for_status()
     return response.json()["embedding"]
@@ -65,7 +66,7 @@ def embedd_chunks():
             continue
         try:
             chunk_embedding = get_embedding(f"{filename}\n{text}")
-        except requests.exceptions.HTTPError as e:
+        except requests.exceptions.RequestException as e:
             skipped_errors += 1
             print(f"FEHLER bei Chunk {chunk_id} ({filename}): {e}")
             continue

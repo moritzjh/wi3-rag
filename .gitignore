@@ -2,3 +2,6 @@
 __pycache__/
 sharpoint.db
 tools/
+queries.jsonl
+data/
+evals/fragen.json

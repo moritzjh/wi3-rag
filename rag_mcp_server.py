@@ -15,6 +15,11 @@ from datetime import date
 load_dotenv()
 TENANT_ID = os.getenv("TENANT_ID")
 LOGIN_CLIENT_ID = os.getenv("LOGIN_CLIENT_ID")
+MCP_URL = os.getenv("MCP_URL", "https://mcp.wi3-consulting.de/mcp")
+SCOPE = "access_as_user"
+
+MAX_DOCUMENTS = 5
+MAX_CHUNKS_PER_DOCUMENT = 3
 
 JWKS_URL = f"https://login.microsoftonline.com/{TENANT_ID}/discovery/v2.0/keys"
 jwks_client = PyJWKClient(JWKS_URL)
@@ -32,11 +37,12 @@ class AzureADTokenVerifier(TokenVerifier):
             )
             return AccessToken(
                 token=token,
-                client_id=claims.get("preferred_username"),
-                scopes=[],
+                client_id=claims.get("azp", ""),
+                scopes=claims.get("scp", "").split(),
                 claims=claims
             )
-        except Exception:
+        except Exception as e:
+            print(f"Token abgelehnt: {type(e).__name__}: {e}", flush=True)
             return None
 
 mcp = MCPServer(
@@ -44,16 +50,19 @@ mcp = MCPServer(
     token_verifier=AzureADTokenVerifier(),
     auth=AuthSettings(
         issuer_url=AnyHttpUrl(f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"),
-        resource_server_url=AnyHttpUrl("https://mcp.wi3-consulting.de/mcp"),
-        required_scopes=[]
+        resource_server_url=AnyHttpUrl(MCP_URL),
+        required_scopes=[SCOPE],
+        scopes_supported=[f"{MCP_URL}/{SCOPE}", "openid", "profile", "offline_access"],
+        # Entra puts the client ID into "aud"; the verifier above checks it
+        validate_token_resource=False
     )
 )
 
-client = QdrantClient(url="http://localhost:6333")
+client = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"))
 
 def get_embedding(text, model="bge-m3"):
     response = requests.post(
-        "http://localhost:11434/api/embeddings",
+        os.getenv("OLLAMA_URL", "http://localhost:11434") + "/api/embeddings",
         json={"model": model, "prompt": text},
         timeout=60
     )
@@ -68,29 +77,34 @@ def search_wi3_knowledge(query: str) -> str:
         return "Nicht angemeldet"
 
     email = access_token.claims.get("preferred_username", "")
-    if not email.endswith("@wi3-consulting.de"):
-        return "Zugriff verweigert: keine wi3-consultin E-Mail"
+    if not email.lower().endswith("@wi3-consulting.de"):
+        return "Zugriff verweigert: keine wi3-consulting E-Mail"
 
     
     query_vector = get_embedding(query)
     results = client.query_points(
         collection_name="wi3_docs",
         query=query_vector,
-        limit=5
+        limit=20
     )
     log_query(query, results.points)
 
-    if not results:
+    if not results.points:
         return "Keine relevanten Dokumente gefunden"
 
-    parts = []
-    seen_filenames = set()
+    documents = {}
     for r in results.points:
-        filename = r.payload["filename"]
-        if filename in seen_filenames:
+        document_id = r.payload["document_id"]
+        if document_id not in documents and len(documents) == MAX_DOCUMENTS:
             continue
-        seen_filenames.add(filename)
-        parts.append(f"[{r.payload['filename']}]\n{r.payload['text']}")
+        chunks = documents.setdefault(document_id, [])
+        if len(chunks) < MAX_CHUNKS_PER_DOCUMENT:
+            chunks.append(r.payload)
+
+    parts = []
+    for chunks in documents.values():
+        text = "\n[...]\n".join(c["text"] for c in sorted(chunks, key=lambda c: c["chunk_index"]))
+        parts.append(f"[{chunks[0]['filename']}]\nQuelle: {chunks[0]['web_url']}\n{text}")
     return "\n\n---\n\n".join(parts)
 
 def log_query(query, points):
@@ -100,7 +114,7 @@ def log_query(query, points):
         "hit": list(dict.fromkeys(p.payload["filename"] for p in points)),
         "score": round(points[0].score, 3) if points else None
     }
-    with open("queries.jsonl", "a", encoding="utf-8") as f:
+    with open(os.getenv("QUERY_LOG", "queries.jsonl"), "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 if __name__ == "__main__":

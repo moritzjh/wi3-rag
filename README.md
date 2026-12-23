@@ -8,7 +8,7 @@ over the result through an MCP server.
 
 1. **`graph_sharepoint.py`** – Entry point. Goes through the sites in `sites.yml`,
    picks up every file marked with `RAG_Index = Yes`, extracts its text (`.docx`,
-   `.pdf`, `.xlsx`, `.pptx`) and stores it in the `documents` table
+   `.pdf`, `.xlsx`, `.pptx`, including tables) and stores it in the `documents` table
    of a local SQLite database (`sharpoint.db`). Then runs steps 2 and 3.
 2. **`chunking.py`** – Splits documents that have no chunks yet into overlapping word
    chunks and stores them in the `chunks` table.
@@ -83,7 +83,7 @@ change the `get_embedding(...)` call in the script.
 | 100/40, text only | 53.8 % | 85.9 % | 0.664 | 3.3 |
 | 300/60, text only | 55.1 % | 84.6 % | 0.672 | 4.1 |
 | 100/40, filename + text | 73.1 % | 93.6 % | 0.811 | 2.7 |
-| **Production index: same, plus table extraction** | **70.5 %** | **93.6 %** | **0.796** | 2.7 |
+| **Production index (before table extraction)** | **70.5 %** | **93.6 %** | **0.796** | 2.7 |
 
 - **Recall@k:** share of questions where the right document is in the top k results.
 - **MRR:** mean of 1/rank of the right document. 1.0 means always in first place.
@@ -120,7 +120,7 @@ change the `get_embedding(...)` call in the script.
 ```bash
 python -m venv venv
 venv\Scripts\activate        # on Windows
-pip install msal requests python-dotenv pyyaml python-docx pypdf openpyxl python-pptx qdrant-client mcp
+pip install -r requirements.txt
 
 cp .env.example .env         # then fill in your Entra ID values
 
@@ -162,6 +162,29 @@ del sharpoint.db
 python graph_sharepoint.py
 python evals/run_eval.py
 ```
+
+## Deployment
+
+`docker-compose.yml` runs Qdrant, Ollama and `rag_mcp_server.py`. All ports are bound to
+`127.0.0.1`; only the MCP server is published, through the reverse proxy on the host
+(`mcp.wi3-consulting.de` -> `127.0.0.1:8001`).
+
+```bash
+# On the server, with .env filled in
+docker compose up -d --build
+docker compose exec ollama ollama pull bge-m3
+
+# Sync on demand (also used by the weekly cron job)
+docker compose run --rm sync
+```
+
+To avoid embedding everything again on the server, copy an existing index with
+`copy_index.py` and put the matching `sharpoint.db` into `data/`. Always copy both,
+because they share the chunk IDs.
+
+Login: the Entra app has the Application ID URI `https://mcp.wi3-consulting.de/mcp` and
+the scope `access_as_user`. Only `@wi3-consulting.de` accounts get results. The server
+logs search queries with the date, but without the user.
 
 ## Notes
 

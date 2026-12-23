@@ -1,6 +1,7 @@
+import os
 import sqlite3
 
-connection = sqlite3.connect("sharpoint.db")
+connection = sqlite3.connect(os.getenv("DB_PATH", "sharpoint.db"))
 cursor = connection.cursor()
 
 cursor.execute("""
