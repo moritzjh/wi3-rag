@@ -1,65 +1,170 @@
 # wi3-rag
 
-A small retrieval-augmented-generation pipeline that crawls SharePoint documents via
-Microsoft Graph, chunks and embeds them, and exposes semantic search over the result
-through an MCP server.
+A small retrieval-augmented-generation pipeline that syncs approved SharePoint
+documents via Microsoft Graph, chunks and embeds them, and exposes semantic search
+over the result through an MCP server.
 
 ## Pipeline
 
-1. **`graph_sharepoint.py`** – Authenticates against Microsoft Graph, recursively
-   walks a fixed list of SharePoint sites/drives, extracts text from supported
-   documents (`.docx`, `.pdf`, `.xlsx`, `.pptx`), and stores each document in the
-   `documents` table of a local SQLite database (`sharpoint.db`). Skips documents
-   whose `lastModifiedDateTime` hasn't changed since the last run. At the end it
-   calls into `chunking.py`.
-2. **`chunking.py`** – Splits each document's text into overlapping word chunks and
-   stores them in the `chunks` table of `sharpoint.db`.
-3. **`embed_and_search.py`** – Embeds each chunk with a local Ollama model (`bge-m3` by
-   default) and upserts the vectors into a Qdrant collection (`wi3_docs`). Also
-   contains a simple `search()` helper for ad-hoc querying from the CLI.
-4. **`rag_mcp.py`** – An MCP server that exposes a `search_wi3_knowledge` tool,
-   letting an MCP-compatible client (e.g. Claude) query the embedded knowledge base
-   in Qdrant.
+1. **`graph_sharepoint.py`** – Entry point. Goes through the sites in `sites.yml`,
+   picks up every file marked with `RAG_Index = Yes`, extracts its text (`.docx`,
+   `.pdf`, `.xlsx`, `.pptx`) and stores it in the `documents` table
+   of a local SQLite database (`sharpoint.db`). Then runs steps 2 and 3.
+2. **`chunking.py`** – Splits documents that have no chunks yet into overlapping word
+   chunks and stores them in the `chunks` table.
+3. **`embed_and_search.py`** – Embeds every new chunk with a local Ollama model
+   (`bge-m3`) and upserts it into the Qdrant collection `wi3_docs`. Can be run on its
+   own to resume an interrupted embedding run.
+4. **`rag_mcp.py`** – Local MCP server (stdio, no login) that exposes the
+   `search_wi3_knowledge` tool to an MCP client such as Claude.
+5. **`rag_mcp_server.py`** – Variant for the server, with Entra ID login. Work in
+   progress, not deployed yet.
 
-`test_login.py` is a standalone script for interactively testing the delegated
-(user) login flow against Azure AD; it's not part of the main pipeline.
+`test_login.py` is a standalone script for testing the delegated (user) login flow; it
+is not part of the pipeline.
+
+## Which documents are indexed
+
+Indexing is opt-in. Each document library has a Yes/No column `RAG_Index`, and only
+files set to **Yes** are indexed.
+
+- **Add a document:** set `RAG_Index` to Yes. The next sync picks it up.
+- **Remove a document:** set it to No, or delete the file. The next sync removes it
+  from SQLite and Qdrant.
+- **Change a document:** the next sync notices the new modification date and
+  re-indexes it.
+- The flag has to be set on the file itself. Setting it on a folder has no effect.
+- If any site cannot be read, nothing is deleted in that run.
+
+Never approve files that contain passwords or personal data. Everyone with access to
+the MCP server can query everything in the index, regardless of their SharePoint
+permissions.
+
+The sync reads all list items and checks `RAG_Index` in Python on purpose. The
+server-side Graph filter (`$filter=fields/RAG_Index eq true`) returned incomplete
+results, for example 3 of 31 approved files in one library.
+
+## Chunking and embedding strategy
+
+| Setting | Value |
+|---|---|
+| Chunk size | 100 words |
+| Overlap | 40 words |
+| Embedding model | `bge-m3` (1024 dimensions, cosine distance) |
+| Embedded text | filename + newline + chunk text |
+
+The filename is only part of the embedded text. The stored chunk text is unchanged.
+It helps because many questions refer to something that only appears in the title,
+such as a year, a semester or the type of document.
+
+## Evaluation
+
+`evals/` measures whether the search finds the right document.
+
+- **`fragen.json`** – 78 questions, each with the document that contains the answer.
+  Contains internal content, so keep this repository private.
+- **`build_variant.py`** – Builds a separate Qdrant collection with other chunking
+  settings. Never touches `wi3_docs`.
+- **`run_eval.py`** – Runs all questions against a collection and lists the misses.
+
+```bash
+python evals/build_variant.py --chunk-size 300 --overlap 60 --collection wi3_c300
+python evals/run_eval.py wi3_c300
+python evals/run_eval.py              # tests wi3_docs
+```
+
+`build_variant.py` always puts the filename in front of the chunk. To test without it,
+change the `get_embedding(...)` call in the script.
+
+### Results (December 2026)
+
+| Variant | Recall@1 | Recall@5 | MRR | Distinct documents in top 5 |
+|---|---|---|---|---|
+| 100/40, text only | 53.8 % | 85.9 % | 0.664 | 3.3 |
+| 300/60, text only | 55.1 % | 84.6 % | 0.672 | 4.1 |
+| 100/40, filename + text | 73.1 % | 93.6 % | 0.811 | 2.7 |
+| **Production index: same, plus table extraction** | **70.5 %** | **93.6 %** | **0.796** | 2.7 |
+
+- **Recall@k:** share of questions where the right document is in the top k results.
+- **MRR:** mean of 1/rank of the right document. 1.0 means always in first place.
+
+**Findings**
+
+- Chunk size made no real difference: one question out of 78.
+- Adding the filename found 6 more documents in the top 5 and put 15 more in first
+  place.
+- The remaining misses are mostly near-identical documents, such as similar contract
+  forms and event templates.
+
+**Limits**
+
+- The questions were generated by an LLM that knew the filenames, so the filename
+  variant probably looks slightly better than it is in real use.
+- One question equals 1.3 percentage points. Treat differences of fewer than about 5
+  questions as noise.
+- A copy of the same file in another place counts as a miss.
+- The evaluation checks whether the document is found, not whether the final answer
+  is correct.
 
 ## Requirements
 
 - Python 3.13+
 - A running [Ollama](https://ollama.com) instance with the embedding model pulled
   (`ollama pull bge-m3`)
-- A running [Qdrant](https://qdrant.tech) instance (defaults to
-  `http://localhost:6333`, e.g. via `docker run -p 6333:6333 qdrant/qdrant`)
-- An Azure AD app registration with Microsoft Graph access to the target SharePoint
-  sites
+- A running [Qdrant](https://qdrant.tech) instance on `http://localhost:6333`
+- An Entra ID (Azure AD) app registration with Microsoft Graph access to the target
+  SharePoint sites
 
 ## Setup
 
 ```bash
 python -m venv venv
 venv\Scripts\activate        # on Windows
-pip install msal requests python-dotenv python-docx pypdf openpyxl python-pptx qdrant-client mcp
+pip install msal requests python-dotenv pyyaml python-docx pypdf openpyxl python-pptx qdrant-client mcp
 
-cp .env.example .env         # then fill in your Azure AD values
+cp .env.example .env         # then fill in your Entra ID values
+
+# The volume keeps the index if the container is ever removed
+docker run -d --name qdrant -p 6333:6333 -v qdrant_data:/qdrant/storage qdrant/qdrant
+```
+
+The sites to sync are listed in `sites.yml`. The path must start with a slash:
+
+```yaml
+sites:
+  - name: "HR"
+    pfad: "/sites/RessortHR"
 ```
 
 ## Usage
 
+Run everything from the project root, with Qdrant and Ollama running.
+
 ```bash
-# 1. Crawl SharePoint, extract text, and chunk it
+# Sync SharePoint, chunk and embed (only new and changed files)
 python graph_sharepoint.py
 
-# 2. Embed the chunks and upsert them into Qdrant (also runs a sample search)
+# Resume an interrupted embedding run
 python embed_and_search.py
 
-# 3. Start the MCP server
+# Start the local MCP server
 python rag_mcp.py
+```
+
+### Full rebuild
+
+Needed after changing the chunking, the text extraction or the embedded text, because
+unchanged files are skipped otherwise. Delete both the collection and the database:
+
+```bash
+python -c "from qdrant_client import QdrantClient as Q; Q(url='http://localhost:6333').delete_collection('wi3_docs')"
+del sharpoint.db
+python graph_sharepoint.py
+python evals/run_eval.py
 ```
 
 ## Notes
 
-- `sharpoint.db` (the local SQLite database) and `__pycache__/` are git-ignored and
-  generated locally — they are not part of the repository.
-- The list of SharePoint site IDs to crawl is currently hard-coded in
-  `graph_sharepoint.py`.
+- `sharpoint.db`, `.env` and `tools/` are git-ignored and exist only locally.
+- `sharpoint.db` is created in the current working directory. Starting a script from
+  another folder creates a new, empty database there.

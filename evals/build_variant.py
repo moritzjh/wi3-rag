@@ -79,7 +79,7 @@ def main():
     for n, (document_id, text, name, web_url, mime_type, modified_at) in enumerate(documents, 1):
         for index, chunk in enumerate(chunk_text(text, args.chunk_size, args.overlap)):
             try:
-                vector = get_embedding(chunk)
+                vector = get_embedding(f"{name}\n{chunk}")
             except requests.exceptions.RequestException as e:
                 fehler += 1
                 print(f"\nFEHLER bei {name} Chunk {index}: {e}")

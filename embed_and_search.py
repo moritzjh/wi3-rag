@@ -64,7 +64,7 @@ def embedd_chunks():
         if chunk_id in existing_ids:
             continue
         try:
-            chunk_embedding = get_embedding(text)
+            chunk_embedding = get_embedding(f"{filename}\n{text}")
         except requests.exceptions.HTTPError as e:
             skipped_errors += 1
             print(f"FEHLER bei Chunk {chunk_id} ({filename}): {e}")

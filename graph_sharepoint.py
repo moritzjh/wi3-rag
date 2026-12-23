@@ -126,19 +126,37 @@ def process_all_sites():
 
     for s in CONFIG["sites"]:
         try:
-            print("porcess site")
+            print(f"\n--- {s['name']} ---")
             site = safe_get(f"{GRAPH}/sites/{HOST}:{s['pfad']}", get_headers()).json()
             list = safe_get(f"{GRAPH}/sites/{site['id']}/drive/list", get_headers()).json()
 
-            url = f"{GRAPH}/sites/{site['id']}/lists/{list['id']}/items?$filter=fields/RAG_Index eq true&$expand=fields,driveItem&$top=50"
+            url = f"{GRAPH}/sites/{site['id']}/lists/{list['id']}/items?$expand=fields($select=RAG_Index)&$top=200"
             while url:
                 response = safe_get(url, get_headers())
                 data = response.json()
+                print(f"{len(data.get('value', []))} freigegebene Dateien")
 
                 for i in data.get("value", []):
-                    seen_items.add(i['driveItem']['id'])
-                    process_file(site['id'], i['driveItem'])
+                    if not i.get("fields", {}).get("RAG_Index"):
+                        continue
+                    driveItem = safe_get(f"{GRAPH}/sites/{site['id']}/lists/{list['id']}/items/{i['id']}/driveItem", get_headers()).json()
+                    if "file" not in driveItem:
+                        continue
+                    seen_items.add(driveItem['id'])
+                    try:
+                        process_file(site['id'], driveItem)
+                    except Exception as e:
+                        STATS["error"] += 1
+                        print(f"Fehler bei {driveItem.get('name')}: {e}")
 
+                    '''
+                    seen_items.add(i['driveItem']['id'])
+                    try:
+                        process_file(site['id'], i['driveItem'])
+                    except Exception as e:
+                        STATS['error'] += 1
+                        print(f"Fehler bei {i['driveItem'].get('name')}: {e}")
+                    '''
                 url = data.get("@odata.nextLink")
         except Exception as e:
             ok = False

@@ -5,7 +5,7 @@ from jwt import PyJWKClient
 from dotenv import load_dotenv
 from pydantic import AnyHttpUrl
 from mcp.server import MCPServer
-from mcp.server.auth.provider import AccesToken, TokenVerifier
+from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from qdrant_client import QdrantClient
@@ -18,7 +18,7 @@ JWKS_URL = f"https://login.microsoftonline.com/{TENANT_ID}/discovery/v2.0/keys"
 jwks_client = PyJWKClient(JWKS_URL)
 
 class AzureADTokenVerifier(TokenVerifier):
-    async def verify_token(self, token: str) -> AccesToken | None:
+    async def verify_token(self, token: str) -> AccessToken | None:
         try:
             signing_key =jwks_client.get_signing_key_from_jwt(token)
             claims = jwt.decode(
@@ -28,7 +28,7 @@ class AzureADTokenVerifier(TokenVerifier):
                 audience=LOGIN_CLIENT_ID,
                 issuer=f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"
             )
-            return AccesToken(
+            return AccessToken(
                 token=token,
                 client_id=claims.get("preferred_username"),
                 scopes=[],
@@ -42,7 +42,7 @@ mcp = MCPServer(
     token_verifier=AzureADTokenVerifier(),
     auth=AuthSettings(
         issuer_url=AnyHttpUrl(f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"),
-        ressurce_server_url=AnyHttpUrl("https://mcp.wi3-consulting.de/mcp"),
+        resource_server_url=AnyHttpUrl("https://mcp.wi3-consulting.de/mcp"),
         required_scopes=[]
     )
 )
