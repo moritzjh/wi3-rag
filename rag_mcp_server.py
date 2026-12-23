@@ -9,6 +9,8 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from qdrant_client import QdrantClient
+import json
+from datetime import date
 
 load_dotenv()
 TENANT_ID = os.getenv("TENANT_ID")
@@ -76,6 +78,7 @@ def search_wi3_knowledge(query: str) -> str:
         query=query_vector,
         limit=5
     )
+    log_query(query, results.points)
 
     if not results:
         return "Keine relevanten Dokumente gefunden"
@@ -89,6 +92,16 @@ def search_wi3_knowledge(query: str) -> str:
         seen_filenames.add(filename)
         parts.append(f"[{r.payload['filename']}]\n{r.payload['text']}")
     return "\n\n---\n\n".join(parts)
+
+def log_query(query, points):
+    entry = {
+        "date": date.today().isoformat(),
+        "question": query,
+        "hit": list(dict.fromkeys(p.payload["filename"] for p in points)),
+        "score": round(points[0].score, 3) if points else None
+    }
+    with open("queries.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 if __name__ == "__main__":
     mcp.run(transport="streamable-http", host="0.0.0.0", port=8000)
