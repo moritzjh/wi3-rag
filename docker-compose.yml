@@ -28,11 +28,14 @@ services:
     environment:                # deliberately without CLIENT_SECRET
       TENANT_ID: ${TENANT_ID:?}
       LOGIN_CLIENT_ID: ${LOGIN_CLIENT_ID:?}
+      LOGIN_CLIENT_SECRET: ${LOGIN_CLIENT_SECRET:?}
+      FASTMCP_HOME: /oauth
       QDRANT_URL: http://qdrant:6333
       OLLAMA_URL: http://ollama:11434
       QUERY_LOG: /logs/queries.jsonl
     volumes:
       - query_logs:/logs
+      - oauth_data:/oauth
 
   # Runs only on demand: docker compose run --rm sync
   sync:
@@ -55,3 +58,4 @@ volumes:
   qdrant_data:
   ollama_data:
   query_logs:
+  oauth_data:

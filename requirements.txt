@@ -8,4 +8,4 @@ pypdf>=6,<7
 openpyxl>=3.1,<4
 qdrant-client>=1.15,<2
 mcp>=2.4,<3
-pyjwt[crypto]>=2.10,<3
+fastmcp>=4.2,<5

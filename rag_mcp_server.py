@@ -1,62 +1,41 @@
-import os
-import requests
-import jwt
-from jwt import PyJWKClient
-from dotenv import load_dotenv
-from pydantic import AnyHttpUrl
-from mcp.server import MCPServer
-from mcp.server.auth.provider import AccessToken, TokenVerifier
-from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.auth.settings import AuthSettings
-from qdrant_client import QdrantClient
 import json
+import os
 from datetime import date
 
+import requests
+from dotenv import load_dotenv
+from fastmcp import FastMCP
+from fastmcp.server.auth.providers.azure import AzureProvider
+from fastmcp.server.dependencies import get_access_token
+from qdrant_client import QdrantClient
+
 load_dotenv()
-TENANT_ID = os.getenv("TENANT_ID")
-LOGIN_CLIENT_ID = os.getenv("LOGIN_CLIENT_ID")
-MCP_URL = os.getenv("MCP_URL", "https://mcp.wi3-consulting.de/mcp")
-SCOPE = "access_as_user"
+BASE_URL = os.getenv("BASE_URL", "https://mcp.wi3-consulting.de")
 
 MAX_DOCUMENTS = 5
 MAX_CHUNKS_PER_DOCUMENT = 3
 
-JWKS_URL = f"https://login.microsoftonline.com/{TENANT_ID}/discovery/v2.0/keys"
-jwks_client = PyJWKClient(JWKS_URL)
-
-class AzureADTokenVerifier(TokenVerifier):
-    async def verify_token(self, token: str) -> AccessToken | None:
-        try:
-            signing_key =jwks_client.get_signing_key_from_jwt(token)
-            claims = jwt.decode(
-                token,
-                signing_key.key,
-                algorithms=["RS256"],
-                audience=LOGIN_CLIENT_ID,
-                issuer=f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"
-            )
-            return AccessToken(
-                token=token,
-                client_id=claims.get("azp", ""),
-                scopes=claims.get("scp", "").split(),
-                claims=claims
-            )
-        except Exception as e:
-            print(f"Token abgelehnt: {type(e).__name__}: {e}", flush=True)
-            return None
-
-mcp = MCPServer(
-    "wi3-knowledge",
-    token_verifier=AzureADTokenVerifier(),
-    auth=AuthSettings(
-        issuer_url=AnyHttpUrl(f"https://login.microsoftonline.com/{TENANT_ID}/v2.0"),
-        resource_server_url=AnyHttpUrl(MCP_URL),
-        required_scopes=[SCOPE],
-        scopes_supported=[f"{MCP_URL}/{SCOPE}", "openid", "profile", "offline_access"],
-        # Entra puts the client ID into "aud"; the verifier above checks it
-        validate_token_resource=False
-    )
+auth = AzureProvider(
+    client_id=os.environ["LOGIN_CLIENT_ID"],
+    client_secret=os.environ["LOGIN_CLIENT_SECRET"],
+    tenant_id=os.environ["TENANT_ID"],
+    base_url=BASE_URL,
+    identifier_uri=f"{BASE_URL}/mcp",
+    required_scopes=["access_as_user"],
+    additional_authorize_scopes=["openid", "profile"],
+    allowed_client_redirect_uris=[
+        "https://claude.ai/*",
+        "https://claude.com/*",
+        "https://chatgpt.com/*",
+        "https://oauth-redirect.googleusercontent.com/*",
+        "https://oauth-redirect-sandbox.googleusercontent.com/*",
+        "https://oauth-redirect-test.googleusercontent.com/*",
+        "http://localhost:*",
+        "http://127.0.0.1:*",
+    ],
 )
+
+mcp = FastMCP("wi3-knowledge", auth=auth)
 
 client = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"))
 
@@ -118,4 +97,4 @@ def log_query(query, points):
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http", host="0.0.0.0", port=8000)
+    mcp.run(transport="http", host="0.0.0.0", port=8000, path="/mcp")
